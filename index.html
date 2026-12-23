@@ -33,8 +33,9 @@ button,select{font:800 16px/1 "Nunito Sans",system-ui,sans-serif;min-height:44px
 header{background:var(--deep);display:flex;align-items:center;gap:6px 12px;padding:8px 16px;flex-wrap:wrap}
 h1{font:400 26px/1 Bevan,Rockwell,serif;margin:0;color:var(--ink)}
 #info{flex:1 0 auto;font-size:14px;white-space:nowrap}
+#bM{display:grid;place-items:center;flex:none!important;width:44px;padding:0!important}#bM[aria-pressed=true] .no,#bM[aria-pressed=false] .si{display:none}
 header button{background:#ffffff1f;color:var(--ink);padding:0 12px;font-size:14px}
-@media(max-width:600px){header{column-gap:6px}#info{order:-1;flex:1 0 calc(100% - 130px);text-align:right}h1{order:-2}header button{flex:1 1 0;min-width:max-content;padding:0 7px}}
+@media(max-width:600px){header{column-gap:6px}#info{order:-1;flex:1 0 calc(100% - 130px);text-align:right}h1{order:-2}header button{flex:1 1 auto;padding:0 4px;font-size:13px}#bM{width:40px!important}}
 
 main{flex:1;width:100%;max-width:980px;margin:auto;padding:12px 16px 16px;display:flex;flex-direction:column;gap:12px}
 /* La mesa: --u es la escala; los asientos y las cartas se ubican desde draw() */
@@ -56,7 +57,7 @@ main{flex:1;width:100%;max-width:980px;margin:auto;padding:12px 16px 16px;displa
 .p b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.p.off{opacity:.55}
 .p .w{font-weight:800;color:var(--sun)}
 </style>
-<header><h1>Pútrida</h1><button id="bS">Puntajes</button><button id="bR">Reglas</button><button id="bN">Nuevo</button><button id="bA">Amigos</button><span id="info"></span></header>
+<header><h1>Pútrida</h1><button id="bS">Puntajes</button><button id="bR">Reglas</button><button id="bN">Nuevo</button><button id="bA">Amigos</button><button id="bM" aria-label="Sonido" aria-pressed="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path class="si" d="M16.500 9q2.500 3 0 6M19 6.500q5 5.500 0 11"/><path class="no" d="M17 9.500l5 5M22 9.500l-5 5"/></svg></button><span id="info"></span></header>
 <main>
 <style>
 #lob{display:none;margin:auto;text-align:left;max-width:520px}
@@ -379,6 +380,21 @@ function lobby(){
   }
 }
 function lnote(){const n=Math.min(6,people().length||1)+ +$('lV').value,m=maxFor(n,+$('lC').value);$('lN').textContent=`${n} jugadores, hasta ${m} cartas, ${2*m+6} rondas.`}
+/* ---- Sonido: dos notas cuando te toca. El navegador recién deja sonar después del primer toque ---- */
+let audio=null,sono=null,conSonido=store('putrida-sonido')!==false;
+function despertar(){
+  if(!conSonido)return;
+  try{audio=audio||new (window.AudioContext||window.webkitAudioContext)();if(audio.state!=='running')audio.resume().catch(()=>{})}catch(e){}
+}
+function campanita(){
+  if(!conSonido||!audio||audio.state!=='running')return;
+  [[659,0],[880,.13]].forEach(([hz,en])=>{
+    const o=audio.createOscillator(),v=audio.createGain(),t=audio.currentTime+en;
+    o.type='triangle';o.frequency.value=hz;
+    v.gain.setValueAtTime(0,t);v.gain.linearRampToValueAtTime(.22,t+.015);v.gain.exponentialRampToValueAtTime(.001,t+.4);
+    o.connect(v).connect(audio.destination);o.start(t);o.stop(t+.42);
+  });
+}
 /* ---- Dibujo ---- */
 const PIP={2:[[50,46],[50,108]],3:[[50,38],[50,77],[50,116]],4:[[31,46],[69,46],[31,108],[69,108]],5:[[31,44],[69,44],[50,77],[31,110],[69,110]],6:[[31,40],[69,40],[31,77],[69,77],[31,114],[69,114]],7:[[31,40],[69,40],[50,58],[31,77],[69,77],[31,114],[69,114]]};
 const COL=['#c9851a','#c22f2b','#2465a8','#2f7a34'];
@@ -406,7 +422,7 @@ const baz=n=>n===1?'1 mano':n+' manos';
 /* por cantidad de jugadores: [x en %, 1 si está al costado, corrimiento de su carta] desde la derecha */
 const SEATS={2:[[50,0,0]],3:[[87,1,61],[13,1,-61]],4:[[87,1,61],[50,0,0],[13,1,-61]],5:[[87,1,61],[70,0,31],[30,0,-31],[13,1,-61]],6:[[87,1,61],[84,0,61],[50,0,0],[16,0,-61],[13,1,-61]]};
 const nm=p=>p===me?'Vos':G.names[p];
-const stat=p=>G.bids[p]==null?(p===me?'sin apostar':'No apostó'):`<span class="w">${G.won[p]} de ${G.bids[p]}</span>`;
+const stat=p=>G.bids[p]==null?(p===me?'sin apostar':'<span style="white-space:nowrap;font-size:13px">No apostó</span>'):`<span class="w">${G.won[p]} de ${G.bids[p]}</span>`;
 function draw(anim){
   document.body.className='';
   const my=G.turn===me,ph=G.phase,tr=suit(G.up),live=ph==='bid'||ph==='play',P=[...Array(G.n).keys()],runs=!N||N.host;
@@ -444,6 +460,7 @@ function draw(anim){
   if(N&&!N.host&&!peers().some(x=>x.presence.host))m='Se desconectó quien creó la partida. El juego sigue cuando vuelva.';
   $('mesa').className=corta?'corta':'';
   $('mesa').innerHTML=tiles+`<div id="tr" style="${at('50%',corta?(G.n===2||G.n===4||G.n===6?186:130):253)}">${card(G.up)}<span class="x">Triunfo: ${SUIT[tr]}${G.k*G.n===40?`<br>carta ${G.dealer===me?'tuya':'de '+esc(nm(G.dealer))}`:''}</span></div>`+cards;
+  if(live&&my&&sono!==G.tick){sono=G.tick;campanita()}
   $('ctr').innerHTML=c;$('msg').textContent=m;
   const H=G.hands[me],ok=ph==='play'&&my?legal(H,G.trick,tr):null;
   $('hand').style.setProperty('--n',Math.max(2,H.length));
@@ -483,6 +500,9 @@ $('hand').onclick=e=>{
   else{note='Esa no se puede. '+why();$('msg').textContent=note}
 };
 $('bS').onclick=()=>{if(!G||me<0)return;sheet();$('dS').showModal()};
+for(const e of['pointerdown','pointerup','keydown'])addEventListener(e,despertar,true);
+$('bM').setAttribute('aria-pressed',conSonido);
+$('bM').onclick=()=>{conSonido=!conSonido;store('putrida-sonido',conSonido);$('bM').setAttribute('aria-pressed',conSonido);if(conSonido){despertar();setTimeout(campanita,80)}};
 $('bR').onclick=()=>$('dR').showModal();
 $('bN').onclick=()=>$('dN').showModal();
 $('nGo').onclick=()=>{$('dN').close();leave();solo(+$('nR').value,+$('nM').value)};
