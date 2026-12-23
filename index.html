@@ -155,7 +155,7 @@ select{background:#fff;color:var(--dark);border:2px solid var(--dark);padding:0 
 <div id="aOn"><p id="aT"></p><button class="go" id="aX">Salir de la partida</button></div>
 <p class="err" id="aE" role="alert"></p><form method="dialog"><button class="alt">Cerrar</button></form></dialog>
 
-<script src="peerjs.min.js"></script><script src="red.js"></script>
+<script src="mqtt.min.js"></script><script src="red.js"></script>
 <script>
 {
 const $=i=>document.getElementById(i),KEY='putrida-v1';
@@ -317,7 +317,7 @@ async function connect(code,host,name,saved){
   const mine=N;
   store('putrida-net',{code,host,name,G:saved},sessionStorage);lobby();
   try{
-    const room=window.Peer&&window.red;
+    const room=window.mqtt&&window.red;
     if(!room)throw {code:'none'};
     let q;try{q=await room.join(code.toLowerCase(),host)}catch(e){if(e.code!=='upstream_error')throw e;q=await room.join(code.toLowerCase(),host)}
     if(N!==mine){q.leave();return}

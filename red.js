@@ -1,87 +1,90 @@
-/* Conexión entre jugadores sin cuentas: quien crea la partida recibe a los demás
-   directamente (WebRTC con PeerJS) y les reenvía el estado de todos. */
+/* Conexión entre jugadores sin cuentas ni servidor propio.
+   Los mensajes pasan por servidores MQTT públicos y gratuitos. Se usan dos a la vez:
+   si uno falla, sigue el otro. Quien crea la partida junta el estado de todos y se lo
+   manda completo a cada uno, así un mensaje perdido se corrige solo con el siguiente. */
+const SERVIDORES = window.RED_SERVIDORES || ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
 window.red = {
-  async join(name, soyHost) {
-    const ID = 'putrida-ar-' + name, yo = { peer: '', presence: {} }, oyentes = [], invitados = new Map();
-    let peer, conn, lista = [], fin = false, visto = 0, reloj, envio;
+  async join(code, soyHost) {
+    const base = `putrida-ar/v2/${code}/`, id = Math.random().toString(36).slice(2, 12);
+    const yo = { peer: id, presence: {} }, oyentes = [], invitados = new Map();
+    let lista = [], visto = 0, orden = 0, ultimo = 0, fin = false, envio, reloj;
+    const escucho = soyHost ? base + 'h' : base + 'g/' + id;
     const avisar = () => setTimeout(() => !fin && oyentes.forEach(f => f({ peers: api.peers() })), 0);
+    const conexiones = SERVIDORES.map(u => mqtt.connect(u, { clientId: 'putrida_' + id, clean: true, keepalive: 30, reconnectPeriod: 2000, connectTimeout: 8000 }));
+    const publicar = (tema, m) => {
+      m.o = orden = Math.max(orden + 1, Date.now());
+      const s = JSON.stringify(m);
+      let n = 0;
+      for (const c of conexiones) if (c.connected) { c.publish(tema, s); n++ }
+      return n;
+    };
     /* a cada uno le llegan solo sus cartas; las ajenas van tapadas (-1) */
     const paraEl = (x, quien) => {
       const st = x.presence.st;
       if (!st) return x;
       return { peer: x.peer, presence: { ...x.presence, st: { ...st, hands: st.hands.map((h, i) => st.who[i] === quien ? h : h.map(() => -1)) } } };
     };
-    const difundir = () => {
-      clearTimeout(envio);
-      envio = setTimeout(() => {
-        const todos = [yo, ...[...invitados.values()].filter(g => g.presence.p).map(g => ({ peer: g.peer, presence: g.presence }))];
-        for (const [c, g] of invitados) if (c.open) c.send({ l: todos.map(x => paraEl(x, g.presence.p)) });
-      }, 20);
+    const enviar = () => {
+      if (fin) return;
+      if (!soyHost) return publicar(base + 'h', { id, p: yo.presence });
+      const todos = api.peers();
+      for (const g of invitados.values()) publicar(base + 'g/' + g.peer, { l: todos.map(x => paraEl(x, g.presence.p)) });
     };
-    const sacar = c => { if (invitados.delete(c)) { try { c.close() } catch (e) {} difundir(); avisar() } };
-    const recibir = c => {
-      invitados.set(c, { peer: c.peer, presence: {}, t: Date.now() });
-      c.on('data', d => {
-        const g = invitados.get(c);
-        if (!g) return;
-        g.t = Date.now();
-        if (!d || typeof d.p !== 'object' || !d.p || JSON.stringify(d.p).length > 2000) return;
-        const { host, st, ...resto } = d.p;
-        /* si la misma persona volvió a entrar, la conexión vieja se descarta */
-        for (const [c2, g2] of invitados) if (c2 !== c && g2.presence.p && g2.presence.p === resto.p) sacar(c2);
-        g.presence = resto; difundir(); avisar();
-      });
-      c.on('close', () => sacar(c)); c.on('error', () => sacar(c));
-    };
-    const abrir = id => new Promise((ok, mal) => {
-      const p = new Peer(id, window.PEER_OPTS || {}), t = setTimeout(() => { p.destroy(); mal({ code: 'upstream_error' }) }, 15000);
-      p.on('open', () => { clearTimeout(t); ok(p) });
-      p.on('error', e => { if (!p.open && e.type !== 'peer-unavailable') { clearTimeout(t); p.destroy(); mal({ code: e.type === 'unavailable-id' ? 'ocupado' : 'upstream_error' }) } });
-      p.on('disconnected', () => setTimeout(() => { if (!fin && !p.destroyed && p.disconnected) p.reconnect() }, 1000));
-    });
-    const buscar = () => {
-      if (fin || conn && conn.open && Date.now() - visto < 10000) return;
-      if (lista.length) { lista = []; avisar() }
-      if (conn) { try { conn.close() } catch (e) {} }
-      if (peer.disconnected && !peer.destroyed) { peer.reconnect(); return }
-      const c = conn = peer.connect(ID, { serialization: 'json', reliable: true });
-      if (!c) return;
-      c.on('open', () => { visto = Date.now(); c.send({ p: yo.presence }) });
-      c.on('data', d => {
-        if (c !== conn) return;
+    const pronto = () => { clearTimeout(envio); envio = setTimeout(enviar, 20) };
+    const recibir = d => {
+      if (soyHost) {
+        if (typeof d.id !== 'string' || !/^[a-z0-9]{1,12}$/.test(d.id)) return;
+        const g = invitados.get(d.id);
+        if (g && !(d.o > g.o)) return;
+        if (d.bye) { if (invitados.delete(d.id)) { pronto(); avisar() } return }
+        if (!d.p || typeof d.p !== 'object' || (!g && invitados.size >= 12)) return;
+        const { host, st, ...resto } = d.p, s = JSON.stringify(resto);
+        if (s.length > 2000) return;
+        /* si la misma persona volvió a entrar, su conexión vieja se descarta */
+        for (const [k, x] of invitados) if (k !== d.id && x.presence.p === resto.p) invitados.delete(k);
+        invitados.set(d.id, { peer: d.id, presence: resto, o: d.o, t: Date.now(), s });
+        if (!g || g.s !== s) { pronto(); avisar() }
+      } else {
+        if (!(d.o > ultimo)) return;
+        ultimo = d.o;
         visto = Date.now();
-        if (Array.isArray(d?.l)) { lista = d.l.filter(x => x && typeof x.presence === 'object' && x.presence); avisar() }
-      });
+        lista = d.bye || !Array.isArray(d.l) ? [] : d.l.filter(x => x && x.presence && typeof x.presence === 'object');
+        avisar();
+      }
     };
     const api = {
-      peers: () => soyHost ? [yo, ...[...invitados.values()].filter(g => g.presence.p)] : [yo, ...lista.filter(x => x.peer !== yo.peer)],
+      peers: () => [yo, ...(soyHost ? [...invitados.values()].map(({ peer, presence }) => ({ peer, presence })) : lista.filter(x => x.peer !== id))],
       onPeers: f => { oyentes.push(f); avisar() },
       async presence(cambios) {
         const q = { ...yo.presence };
         for (const k in cambios) cambios[k] === null ? delete q[k] : q[k] = cambios[k];
         yo.presence = q;
-        if (soyHost) difundir();
-        else if (conn && conn.open) conn.send({ p: q });
-        else if (cambios.act) throw { code: 'upstream_error' };
-        avisar();
+        if (cambios.act && !conexiones.some(c => c.connected)) throw { code: 'upstream_error' };
+        pronto(); avisar();
       },
-      async leave() { fin = true; clearInterval(reloj); peer.destroy() }
-    };
-    if (soyHost) {
-      /* al recargar, el servidor tarda un poco en liberar el código */
-      for (let i = 0; !peer; i++) {
-        try { peer = await abrir(ID) }
-        catch (e) { if (e.code !== 'ocupado' || i > 30) throw { code: 'upstream_error' }; await new Promise(r => setTimeout(r, 2000)) }
+      async leave() {
+        if (soyHost) for (const g of invitados.values()) publicar(base + 'g/' + g.peer, { bye: 1 });
+        else publicar(base + 'h', { id, bye: 1 });
+        fin = true; clearInterval(reloj);
+        document.removeEventListener('visibilitychange', volver);
+        conexiones.forEach(c => c.end());
       }
-      peer.on('connection', recibir);
-      reloj = setInterval(() => { for (const [c, g] of invitados) { if (Date.now() - g.t > 10000) sacar(c); else if (c.open) c.send({ v: 1 }) } }, 3000);
-    } else {
-      peer = await abrir();
-      let n = 0;
-      buscar();
-      reloj = setInterval(() => { if (conn && conn.open) conn.send({ v: 1 }); if (++n % 2 === 0 || conn && conn.open) buscar() }, 3000);
-    }
-    yo.peer = peer.id;
+    };
+    const volver = () => { if (!document.hidden) { conexiones.forEach(c => { if (!c.connected && !c.reconnecting) c.reconnect() }); enviar() } };
+    await new Promise((ok, mal) => {
+      const t = setTimeout(() => { conexiones.forEach(c => c.end(true)); mal({ code: 'upstream_error' }) }, 15000);
+      for (const c of conexiones) {
+        c.on('error', () => {});
+        c.on('message', (tema, m) => { try { const d = JSON.parse(m.toString()); if (d && typeof d === 'object') recibir(d) } catch (e) {} });
+        c.on('connect', () => c.subscribe(escucho, e => { if (!e) { clearTimeout(t); ok(); enviar() } }));
+      }
+    });
+    document.addEventListener('visibilitychange', volver);
+    reloj = setInterval(() => {
+      enviar();
+      if (soyHost) { for (const [k, g] of invitados) if (Date.now() - g.t > 11000) { invitados.delete(k); avisar() } }
+      else if (lista.length && Date.now() - visto > 11000) { lista = []; avisar() }
+    }, 3000);
     return api;
   }
 };
