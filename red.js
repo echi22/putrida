@@ -10,7 +10,29 @@ window.red = {
     let lista = [], visto = 0, orden = 0, ultimo = 0, fin = false, envio, reloj;
     const escucho = soyHost ? base + 'h' : base + 'g/' + id;
     const avisar = () => setTimeout(() => !fin && oyentes.forEach(f => f({ peers: api.peers() })), 0);
-    const conexiones = SERVIDORES.map(u => mqtt.connect(u, { clientId: 'putrida_' + id, clean: true, keepalive: 30, reconnectPeriod: 2000, connectTimeout: 8000 }));
+    /* cada conexión se manda un eco a sí misma: si no vuelve, está muerta aunque
+       diga lo contrario (pasa al volver de otra app en el celular) y se rehace */
+    let listo = () => {};
+    const crear = u => {
+      const c = mqtt.connect(u, { clientId: 'putrida_' + Math.random().toString(36).slice(2, 12), clean: true, keepalive: 30, reconnectPeriod: 2000, connectTimeout: 8000 });
+      c.url = u; c.vivo = Date.now();
+      c.on('error', () => {});
+      c.on('message', (tema, m) => {
+        try {
+          const d = JSON.parse(m.toString());
+          if (!d || typeof d !== 'object') return;
+          c.vivo = Date.now();
+          if (!d.eco) recibir(d);
+        } catch (e) {}
+      });
+      c.on('connect', () => { c.vivo = Date.now(); c.subscribe(escucho, e => { if (!e && !fin) { listo(); enviar() } }) });
+      return c;
+    };
+    const ecos = () => conexiones.forEach(c => c.connected && c.publish(escucho, '{"eco":1}'));
+    const revisar = max => conexiones.forEach((c, i) => {
+      if (c.connected && Date.now() - c.vivo > max) { c.end(true); conexiones[i] = crear(c.url) }
+    });
+    const conexiones = SERVIDORES.map(crear);
     const publicar = (tema, m) => {
       m.o = orden = Math.max(orden + 1, Date.now());
       const s = JSON.stringify(m);
@@ -70,20 +92,28 @@ window.red = {
         conexiones.forEach(c => c.end());
       }
     };
-    const volver = () => { if (!document.hidden) { conexiones.forEach(c => { if (!c.connected && !c.reconnecting) c.reconnect() }); enviar() } };
+    const volver = () => {
+      if (document.hidden || fin) return;
+      const t = Date.now();
+      ecos(); enviar();
+      setTimeout(() => { if (!fin) revisar(Date.now() - t + 1) }, 2500);
+    };
     await new Promise((ok, mal) => {
-      const t = setTimeout(() => { conexiones.forEach(c => c.end(true)); mal({ code: 'upstream_error' }) }, 15000);
-      for (const c of conexiones) {
-        c.on('error', () => {});
-        c.on('message', (tema, m) => { try { const d = JSON.parse(m.toString()); if (d && typeof d === 'object') recibir(d) } catch (e) {} });
-        c.on('connect', () => c.subscribe(escucho, e => { if (!e) { clearTimeout(t); ok(); enviar() } }));
-      }
+      const t = setTimeout(() => { fin = true; conexiones.forEach(c => c.end(true)); mal({ code: 'upstream_error' }) }, 15000);
+      listo = () => { clearTimeout(t); ok() };
     });
     document.addEventListener('visibilitychange', volver);
+    let latido = Date.now();
     reloj = setInterval(() => {
-      enviar();
-      if (soyHost) { for (const [k, g] of invitados) if (Date.now() - g.t > 11000) { invitados.delete(k); avisar() } }
-      else if (lista.length && Date.now() - visto > 11000) { lista = []; avisar() }
+      const ahora = Date.now(), pausa = ahora - latido > 7000;
+      latido = ahora;
+      if (pausa) {   /* la página estuvo congelada: no culpar a los demás por ese silencio */
+        visto = ahora; for (const g of invitados.values()) g.t = ahora;
+        return volver();
+      }
+      revisar(9000); ecos(); enviar();
+      if (soyHost) { for (const [k, g] of invitados) if (ahora - g.t > 14000) { invitados.delete(k); avisar() } }
+      else if (lista.length && ahora - visto > 14000) { lista = []; avisar() }
     }, 3000);
     return api;
   }

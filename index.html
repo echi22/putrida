@@ -45,7 +45,11 @@ main{flex:1;width:100%;max-width:980px;margin:auto;padding:12px 16px 16px;displa
 #mesa>*{position:absolute;translate:-50% -50%}
 .p{width:min(calc(84*var(--u)),24%);background:#3a0810;border-radius:14px;padding:5px 4px;text-align:center;border:3px solid #0000;font-size:14px;line-height:1.25;box-shadow:0 3px 8px #2b0a0d88}
 .mano{background:var(--card);color:var(--dark);border-radius:99px;font-weight:800;font-size:13px;line-height:1.4;padding:0 9px}
-.p .mano{position:absolute;top:-12px;left:50%;translate:-50%}
+.p.es,#me.es{background:#1c5fa8}
+.salio{background:var(--card);color:var(--dark);border-radius:99px;font-weight:800;font-size:13px;line-height:1.4;padding:0 9px}
+.p.bien,#me.bien{background:#1b7a3b;border-color:#7be39b}.p.mal,#me.mal{background:#c21f30;border-color:#ff9c9c}
+.bien .w,.mal .w{color:#fff}
+.p .mano{position:absolute;top:-12px;z-index:1;left:50%;translate:-50%}
 .p.on{border-color:var(--sun)}
 .p>svg{width:calc(44*var(--u));display:block;margin:0 auto 2px}
 .p b{display:block;font-size:15px}
@@ -82,8 +86,8 @@ hr{border:0;border-top:1px solid #2b0a0d33;margin:18px 0}.err{color:#a3182a;font
 .t,#tr{width:calc(50*var(--u));text-align:center;font-size:13px;font-weight:700}
 #tr span.x{display:block;width:max-content;position:relative;left:50%;translate:-50%;margin-top:2px;line-height:1.3}
 .t .c svg{outline:0 solid var(--sun)}.t.best .c svg{outline-width:3px}
-.t .mano{position:absolute;bottom:-11px;left:50%;translate:-50%}
-#mesa .t:has(.mano){z-index:1}
+.t .salio{position:absolute;bottom:-11px;left:50%;translate:-50%}
+#mesa .t:has(.salio){z-index:1}
 .t.new{animation:d .25s ease-out}
 @keyframes d{from{transform:translateY(-24px) rotate(-5deg);opacity:0}}
 #ctr:empty,#msg:empty{display:none}
@@ -93,8 +97,8 @@ hr{border:0;border-top:1px solid #2b0a0d33;margin:18px 0}.err{color:#a3182a;font
 .bids{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
 .bids .go{min-width:48px;padding:0 8px;font-size:20px}
 .res{list-style:none;padding:0;margin:0 0 12px;text-align:left}
-.res li{display:flex;gap:8px;padding:5px 0;border-bottom:1px solid #2b0a0d22}
-.res span{flex:1}.res .ok{color:#17632a}.res .no{color:#a3182a}
+.res li{display:flex;align-items:center;gap:8px;padding:7px 12px;margin-bottom:5px;border-radius:9px;color:#fff;background:#1b7a3b}
+.res li.mal{background:#c21f30}.res span{flex:1}.res b{white-space:nowrap}
 </style>
 <section id="ctr"></section>
 <style>
@@ -155,7 +159,7 @@ select{background:#fff;color:var(--dark);border:2px solid var(--dark);padding:0 
 <div id="aOn"><p id="aT"></p><button class="go" id="aX">Salir de la partida</button></div>
 <p class="err" id="aE" role="alert"></p><form method="dialog"><button class="alt">Cerrar</button></form></dialog>
 
-<script src="mqtt.min.js?v=eb38fa97"></script><script src="red.js?v=76c657fa"></script>
+<script src="mqtt.min.js?v=eb38fa97"></script><script src="red.js?v=8c064b11"></script>
 <script>
 {
 const $=i=>document.getElementById(i),KEY='putrida-v1';
@@ -407,11 +411,14 @@ function draw(anim){
   document.body.className='';
   const my=G.turn===me,ph=G.phase,tr=suit(G.up),live=ph==='bid'||ph==='play',P=[...Array(G.n).keys()],runs=!N||N.host;
   $('info').textContent=`Ronda ${G.h+1} de ${2*G.m+6}, ${G.dealer===me?'repartís vos':'reparte '+nm(G.dealer)}`;
+  /* verde y rojo: al cerrar la ronda, quién acertó; al cerrar una mano, quién se la llevó */
+  const fin=ph==='sum'||ph==='end'?G.log[G.log.length-1]:null,gana=ph==='trick'?bestOf(G.trick,tr).p:-1;
+  const tono=p=>fin?(fin[p].s>0?' bien':' mal'):p===gana?' bien':'';
   /* asientos en ronda: el turno pasa hacia la derecha, como en la mesa */
   const seat=i=>SEATS[G.n][i-1],corta=ph!=='play'&&ph!=='trick',at=(x,y)=>`left:${x};top:calc(${y}*var(--u))`;
   const tag='<span class="mano">Mano</span>',first=(G.dealer+1)%G.n;
-  const tiles=P.slice(1).map(i=>{const p=(me+i)%G.n,[x,side]=seat(i);return `<div class="p${live&&G.turn===p?' on':''}${away(p)?' off':''}" style="${at(x+'%',!side?64:G.n===3?(corta?130:150):corta?186:240)}">${p===first?tag:''}${face(G.av[p])}<b>${esc(nm(p))}</b>${stat(p)}<br>${G.pts[p]} pts</div>`}).join('');
-  $('me').className=live&&my?'on':'';
+  const tiles=P.slice(1).map(i=>{const p=(me+i)%G.n,[x,side]=seat(i);return `<div class="p${live&&G.turn===p?' on':''}${away(p)?' off':''}${p===first?' es':''}${tono(p)}" style="${at(x+'%',!side?64:G.n===3?(corta?130:150):corta?186:240)}">${p===first?tag:''}${face(G.av[p])}<b>${esc(nm(p))}</b>${stat(p)}<br>${G.pts[p]} pts</div>`}).join('');
+  $('me').className=(live&&my?'on':'')+(me===first?' es':'')+tono(me);
   $('me').innerHTML=`${face(G.av[me])}<b>Vos ${me===first?tag:''}</b><span>Manos: ${stat(me)}</span><span>${G.pts[me]} pts</span>`;
   const said=G.bids.filter(b=>b!=null),sum=said.reduce((a,b)=>a+b,0);
   let c='',m=note,cards='';
@@ -422,11 +429,11 @@ function draw(anim){
     const e=G.log[G.log.length-1],top=Math.max(...G.pts),win=P.filter(p=>G.pts[p]===top);
     const ttl=ph==='sum'?e[me].s>0?'¡Acertaste!':'Le erraste':win.length>1?`Empate: ${win.map(nm).join(' y ')}`:win[0]===me?'¡Ganaste el partido!':`Ganó ${nm(win[0])}`;
     const btn=!runs?`<p>Esperando a que ${esc(people().find(x=>x.host)?.n||'el anfitrión')} siga.</p>`:`<button class="go" id="next">${ph==='sum'?'Siguiente ronda':'Jugar otra vez'}</button>`;
-    c=`<div class="box"><h2>${esc(ttl)}</h2><ul class="res">${P.map(i=>(me+i)%G.n).map(p=>{const x=e[p],y=p===me;return `<li><span><b>${esc(nm(p))}</b>: ${y?'apostaste':'apostó'} ${x.b}, ${y?'ganaste':'ganó'} ${x.w}</span><b class="${x.s>0?'ok':'no'}">${G.pts[p]} pts</b></li>`}).join('')}</ul>${btn}</div>`;
+    c=`<div class="box"><h2>${esc(ttl)}</h2><ul class="res">${P.map(i=>(me+i)%G.n).map(p=>{const x=e[p],y=p===me;return `<li class="${x.s>0?'bien':'mal'}"><span><b>${esc(nm(p))}</b>: ${y?'apostaste':'apostó'} ${x.b}, ${y?'ganaste':'ganó'} ${x.w}</span><b>${G.pts[p]} pts</b></li>`}).join('')}</ul>${btn}</div>`;
   }else{
     const b=bestOf(G.trick,tr);
     cards=G.trick.map((x,i)=>{const k=(x.p-me+G.n)%G.n,[dx,y]=k?[seat(k)[2],seat(k)[1]?(G.n===3?170:240):162]:[0,347];
-      return `<div class="t${x===b?' best':''}${anim&&i===G.trick.length-1?' new':''}" style="${at(`calc(50% + ${dx}*var(--u))`,y)}">${card(x.c)}${i?'':'<span class="mano">Salió</span>'}</div>`}).join('');
+      return `<div class="t${x===b?' best':''}${anim&&i===G.trick.length-1?' new':''}" style="${at(`calc(50% + ${dx}*var(--u))`,y)}">${card(x.c)}${i?'':'<span class="salio">Salió</span>'}</div>`}).join('');
     if(!m){
       if(ph==='trick')m=b.p===me?'Te llevás la mano.':`${nm(b.p)} se lleva la mano.`;
       else if(!my)m=`Juega ${nm(G.turn)}.`;
