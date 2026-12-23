@@ -130,6 +130,14 @@ label{display:grid;gap:4px;font-weight:700;margin-bottom:14px}
 select{background:#fff;color:var(--dark);border:2px solid var(--dark);padding:0 10px}
 .two{display:flex;gap:10px;flex-wrap:wrap}.alt{background:#2b0a0d18;color:var(--dark);padding:0 18px}
 </style>
+<style>
+#nel{position:fixed;inset:0;z-index:5;display:grid;place-items:center;background:#2b0a0dcc;cursor:pointer;overflow:hidden}
+#nel>div{width:112vw;padding:26px 8vw;text-align:center;background:var(--sun);color:var(--dark);border-block:8px solid var(--dark);transform:rotate(-5deg);animation:nel .5s cubic-bezier(.2,1.6,.4,1)}
+#nel b{display:block;font:400 clamp(40px,11.5vw,120px)/1 Bevan,Rockwell,serif;color:var(--red)}
+#nel p{margin:12px 0 0;font-size:clamp(18px,3vw,26px);font-weight:800;line-height:1.25}
+@keyframes nel{from{transform:rotate(8deg) scale(2.2);opacity:0}}
+</style>
+<div id="nel" role="status" hidden><div><b>LA DOBLE NELSON!!</b><div id="nT"></div></div></div>
 <dialog id="dS"><h2>Puntajes</h2><div class="scroll" id="sheet"></div><form method="dialog"><button class="go">Volver a la mesa</button></form></dialog>
 <dialog id="dR"><h2>Reglas</h2><ul>
 <li>Se juega con 40 cartas, sin 8 ni 9.</li>
@@ -141,6 +149,7 @@ select{background:#fff;color:var(--dark);border:2px solid var(--dark);padding:0 
 <li>Si no tenés el palo pero tenés triunfo, tenés que tirar triunfo. Si ya hay otro triunfo en la mesa, tenés que superarlo.</li>
 <li>Si tus triunfos no alcanzan para superar el de la mesa, o no tenés ninguno, tirás la que quieras.</li>
 <li>El que gana la mano sale en la siguiente.</li>
+<li>La doble nelson: tenés el 1 y el 12 de un palo y jugás el 12, para que el que tiene el 3 esté obligado a matar y gane una mano que no quería.</li>
 <li>Si acertás justo, sumás 7 más 3 por cada mano: con 2 son 13, con 3 son 16. Si errás, perdés 3 por cada mano de diferencia, de más o de menos.</li>
 </ul><p><b>De mayor a menor:</b> 1, 3, 12 (rey), 11 (caballo), 10 (sota), 7, 6, 5, 4, 2.</p><form method="dialog"><button class="go">Volver a la mesa</button></form></dialog>
 <dialog id="dN"><h2>Partido contra la compu</h2>
@@ -182,9 +191,26 @@ function legal(hand,t,tr){
 const score=(b,w)=>b===w?7+3*b:-3*Math.abs(b-w);
 /* ---- Rivales: simulan repartos posibles con lo que se ve en la mesa ---- */
 const pw=(c,tr)=>str(c)+(suit(c)===tr?10:0);
+/* Doble nelson: con el 1 y el 12 de un palo, jugar el 12 cuando el 3 todavía anda por ahí y falta alguien por jugar */
+function esNelson(g,p,c){
+  const h=g.hands[p],s=suit(c)*10,tr=suit(g.up),t=g.trick;
+  if(str(c)!==7||!h.includes(s+9)||h.includes(s+8)||t.length>=g.n-1)return false;
+  if(g.gone.includes(s+8)||t.some(x=>x.c===s+8)||g.up===s+8&&g.k*g.n<40)return false;
+  return !t.length||beats(c,bestOf(t,tr).c,tr);
+}
+/* Con qué salir: primero las cartas altas de otros palos; los triunfos se guardan para matar */
+function salida(l,tr,need){
+  const s=l.filter(c=>suit(c)!==tr),n=l.length-s.length;
+  if(need<=0||!s.length)return need>0?l[l.length-1]:l[0];
+  const x=s[s.length-1];
+  if(n&&Math.random()<.2)return l[l.length-1];
+  if(str(x)>=7||need>n)return x;
+  const largo=[0,0,0,0];s.forEach(c=>largo[suit(c)]++);
+  return s.reduce((m,c)=>largo[suit(c)]<largo[suit(m)]||largo[suit(c)]===largo[suit(m)]&&str(c)<str(m)?c:m);
+}
 function quick(hand,t,tr,need,last){
   const l=legal(hand,t,tr).slice().sort((a,b)=>pw(a,tr)-pw(b,tr));
-  if(!t.length)return need>0?l[l.length-1]:l[0];
+  if(!t.length)return salida(l,tr,need);
   const b=bestOf(t,tr).c,w=l.filter(c=>beats(c,b,tr)),n=l.filter(c=>!beats(c,b,tr));
   if(need>0)return w.length?(last?w[0]:w[w.length-1]):l[0];
   return n.length?n[n.length-1]:last?w[w.length-1]:w[0];
@@ -212,16 +238,25 @@ function rollout(g,hs,first,want){
   }
   return won;
 }
+/* Prueba cada apuesta posible contra repartos imaginarios y elige la que más puntos da */
 function aiBid(g,me){
-  const cnt=Array(g.k+1).fill(0),want=g.bids.map(b=>b==null?99:b),s={...g,turn:(g.dealer+1)%g.n};want[me]=99;
-  for(let i=0;i<150;i++)cnt[rollout(s,guess(s,me),null,want)[me]]++;
-  const ev=cnt.map((_,b)=>cnt.reduce((a,k,w)=>a+k*score(b,w),0));
-  return ev.indexOf(Math.max(...ev));
+  const s={...g,turn:(g.dealer+1)%g.n},tot=Array(g.k+1).fill(0),dado=g.bids.filter(b=>b!=null),libre=Math.max(0,g.k-dado.reduce((a,b)=>a+b,0))/(g.n-dado.length);
+  for(let i=0;i<80;i++){
+    const h=guess(s,me),w=g.bids.map(b=>b==null?Math.floor(libre+Math.random()):b);
+    for(let b=0;b<=g.k;b++){w[me]=b;tot[b]+=score(b,rollout(s,h.map(x=>x.slice()),null,w)[me])}
+  }
+  return tot.indexOf(Math.max(...tot));
 }
+/* Cuida sus puntos y además trata de hacer errar a los otros. Barrer tiene que valer la pena */
+const N_SIM=150,DANIO=1,BARRER=.8,NELSON=.4;
 function aiPlay(g,me){
   const l=legal(g.hands[me],g.trick,suit(g.up));if(l.length===1)return l[0];
-  const sc=l.map(()=>0);
-  for(let i=0;i<50;i++){const h=guess(g,me);l.forEach((c,j)=>{sc[j]+=score(g.bids[me],rollout(g,h.map(x=>x.slice()),c,g.bids)[me])})}
+  const tr=suit(g.up),lado=!g.trick.length&&l.some(c=>suit(c)!==tr);
+  const sc=l.map(c=>N_SIM*((esNelson(g,me,c)?NELSON:0)-(lado&&suit(c)===tr?BARRER:0)));
+  for(let i=0;i<N_SIM;i++){
+    const h=guess(g,me);
+    l.forEach((c,j)=>rollout(g,h.map(x=>x.slice()),c,g.bids).forEach((w,p)=>{const v=score(g.bids[p],w);sc[j]+=p===me?v:-DANIO*v/(g.n-1)}));
+  }
   return l[sc.indexOf(Math.max(...sc))];
 }
 /* ---- Partido ----
@@ -250,7 +285,7 @@ function deal(){
   const d=shuffle([...Array(40).keys()]);
   G.hands=Array.from({length:G.n},()=>d.splice(0,G.k));G.up=d.length?d[0]:G.hands[G.dealer][G.k-1];
   const tr=suit(G.up);G.hands.forEach(h=>h.sort((a,b)=>(suit(a)===tr)-(suit(b)===tr)||suit(a)-suit(b)||str(a)-str(b)));
-  G.bids=Array(G.n).fill(null);G.won=Array(G.n).fill(0);G.gone=[];G.trick=[];
+  G.bids=Array(G.n).fill(null);G.won=Array(G.n).fill(0);G.gone=[];G.trick=[];G.nelson=[];G.intento=null;
   G.voids=G.hands.map(()=>[0,0,0,0]);G.turn=(G.dealer+1)%G.n;G.phase='bid';note='';step();
 }
 function bid(p,b){
@@ -261,12 +296,15 @@ function bid(p,b){
 function play(p,c){
   const t=G.trick;
   if(t.length&&suit(c)!==suit(t[0].c))G.voids[p][suit(t[0].c)]=1;
+  if(esNelson(G,p,c))G.intento={p,c};
   G.hands[p].splice(G.hands[p].indexOf(c),1);t.push({p,c});note='';
   if(t.length===G.n)G.phase='trick';else G.turn=(p+1)%G.n;
   step(true);
 }
 function collect(){
-  const w=bestOf(G.trick,suit(G.up)).p;G.won[w]++;G.gone.push(...G.trick.map(x=>x.c));G.trick=[];G.turn=w;
+  const b=bestOf(G.trick,suit(G.up)),w=b.p;G.won[w]++;
+  if(G.intento){(G.nelson=G.nelson||[]).push([G.intento.p,b.c===G.intento.c+1?w:-1]);G.intento=null}
+ G.gone.push(...G.trick.map(x=>x.c));G.trick=[];G.turn=w;
   if(G.hands[0].length)G.phase='play';
   else{
     const e=G.bids.map((b,p)=>({b,w:G.won[p],s:score(b,G.won[p])}));
@@ -303,7 +341,7 @@ const people=()=>{const seen=new Set(),l=[];for(const x of peers()){const q=x.pr
 const PH=['bid','play','trick','sum','end'];
 function pack(){
   const {n,m,h,k,dealer,pts,who,names,av,tick,hands,up,bids,won,turn,phase}=G;
-  return {n,m,h,k,dealer,pts,who,names,av,tick,hands,up,bids,won,turn,phase,trick:G.trick.map(x=>[x.p,x.c]),log:G.log.map(e=>e.map(x=>[x.b,x.w]))};
+  return {n,m,h,k,dealer,pts,who,names,av,tick,hands,up,bids,won,turn,phase,nelson:phase==='sum'||phase==='end'?G.nelson||[]:[],trick:G.trick.map(x=>[x.p,x.c]),log:G.log.map(e=>e.map(x=>[x.b,x.w]))};
 }
 /* lo que llega de otra persona se convierte a números y textos cortos */
 function unpack(x){
@@ -312,6 +350,7 @@ function unpack(x){
   if(g.n<2||g.n>6||!PH.includes(x.phase))throw 0;
   g.phase=x.phase;g.pts=A(x.pts);g.won=A(x.won);g.hands=x.hands.map(A);g.bids=x.bids.map(b=>b==null?null:I(b));
   g.who=x.who.map(w=>w==null?null:String(w));g.names=x.names.map(v=>String(v).slice(0,16));g.av=g.who.map((_,i)=>cara(x.av?x.av[i]:i));
+  g.nelson=Array.isArray(x.nelson)?x.nelson.slice(0,8).map(A):[];
   g.trick=x.trick.map(([p,c])=>({p:I(p),c:I(c)}));g.log=x.log.map(e=>e.map(([b,w])=>({b:I(b),w:I(w),s:score(+b,+w)})));
   return g;
 }
@@ -461,11 +500,19 @@ function draw(anim){
   $('mesa').className=corta?'corta':'';
   $('mesa').innerHTML=tiles+`<div id="tr" style="${at('50%',corta?(G.n===2||G.n===4||G.n===6?186:130):253)}">${card(G.up)}<span class="x">Triunfo: ${SUIT[tr]}${G.k*G.n===40?`<br>carta ${G.dealer===me?'tuya':'de '+esc(nm(G.dealer))}`:''}</span></div>`+cards;
   if(live&&my&&sono!==G.tick){sono=G.tick;campanita()}
+  if(fin&&G.nelson?.length)cartel();
   $('ctr').innerHTML=c;$('msg').textContent=m;
   const H=G.hands[me],ok=ph==='play'&&my?legal(H,G.trick,tr):null;
   $('hand').style.setProperty('--n',Math.max(2,H.length));
   $('hand').className=H.length>6?'two':'';
   $('hand').innerHTML=H.map(x=>`<button data-c="${x}" class="${ok?(ok.includes(x)?'yes':'no'):''}" aria-disabled="${!(ok&&ok.includes(x))}">${card(x)}</button>`).join('');
+}
+let mostrado='',tCartel;
+function cartel(){   /* recién al final de la ronda, para no delatar que alguien tiene el 1 */
+  const k=G.names.join()+G.h+G.pts.join();if(k===mostrado)return;mostrado=k;
+  const quien=p=>p===me?'vos':G.names[p];
+  $('nT').innerHTML=G.nelson.map(([p,v])=>`<p>${esc(v<0?(p===me?'La intentaste, pero nadie cayó.':`${G.names[p]} la intentó, pero nadie cayó.`):p===me?`¡Se la hiciste a ${quien(v)}!`:v===me?`¡${G.names[p]} te la hizo a vos!`:`¡${G.names[p]} se la hizo a ${quien(v)}!`)}</p>`).join('');
+  $('nel').hidden=false;clearTimeout(tCartel);tCartel=setTimeout(()=>$('nel').hidden=true,4200);
 }
 function why(){
   const H=G.hands[me],t=G.trick,tr=suit(G.up),L=suit(t[0].c),best=bestOf(t,tr).c,has=H.some(c=>suit(c)===L);
@@ -503,6 +550,7 @@ $('bS').onclick=()=>{if(!G||me<0)return;sheet();$('dS').showModal()};
 for(const e of['pointerdown','pointerup','keydown'])addEventListener(e,despertar,true);
 $('bM').setAttribute('aria-pressed',conSonido);
 $('bM').onclick=()=>{conSonido=!conSonido;store('putrida-sonido',conSonido);$('bM').setAttribute('aria-pressed',conSonido);if(conSonido){despertar();setTimeout(campanita,80)}};
+$('nel').onclick=()=>$('nel').hidden=true;
 $('bR').onclick=()=>$('dR').showModal();
 $('bN').onclick=()=>$('dN').showModal();
 $('nGo').onclick=()=>{$('dN').close();leave();solo(+$('nR').value,+$('nM').value)};
