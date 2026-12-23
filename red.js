@@ -1,8 +1,8 @@
 /* Conexión entre jugadores sin cuentas ni servidor propio.
-   Los mensajes pasan por servidores MQTT públicos y gratuitos. Se usan dos a la vez:
-   si uno falla, sigue el otro. Quien crea la partida junta el estado de todos y se lo
+   Los mensajes pasan por servidores MQTT públicos y gratuitos. Se usan tres a la vez:
+   si uno falla o está bloqueado, siguen los otros. Quien crea la partida junta el estado de todos y se lo
    manda completo a cada uno, así un mensaje perdido se corrige solo con el siguiente. */
-const SERVIDORES = window.RED_SERVIDORES || ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+const SERVIDORES = window.RED_SERVIDORES || ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://mqtt.eclipseprojects.io/mqtt'];
 window.red = {
   async join(code, soyHost) {
     const base = `putrida-ar/v2/${code}/`, id = Math.random().toString(36).slice(2, 12);
