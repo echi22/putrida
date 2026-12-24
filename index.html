@@ -79,6 +79,7 @@ hr{border:0;border-top:1px solid #2b0a0d33;margin:18px 0}.err{color:#a3182a;font
 </style>
 <section id="lob" class="box"><h2 id="lT"></h2><div id="code"></div><p id="lM" aria-live="polite"></p><ul id="ppl"></ul>
 <div id="lH"><label for="lV">Jugadores virtuales<select id="lV"></select></label>
+<label for="lD">Nivel de los virtuales<select id="lD"><option value="1">Fácil</option><option value="2" selected>Normal</option><option value="3">Difícil</option></select></label>
 <label for="lC">Máximo de cartas por ronda<select id="lC"><option>10</option><option>7</option><option>5</option><option>3</option></select></label>
 <p id="lN"></p></div>
 <div class="two"><button class="go" id="lGo">Empezar</button><button class="alt" id="lCp">Copiar link</button><button class="alt" id="lX">Salir</button></div></section>
@@ -154,6 +155,7 @@ select{background:#fff;color:var(--dark);border:2px solid var(--dark);padding:0 
 </ul><p><b>De mayor a menor:</b> 1, 3, 12 (rey), 11 (caballo), 10 (sota), 7, 6, 5, 4, 2.</p><form method="dialog"><button class="go">Volver a la mesa</button></form></dialog>
 <dialog id="dN"><h2>Partido contra la compu</h2>
 <label for="nR">Jugadores virtuales<select id="nR"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
+<label for="nD">Nivel de los virtuales<select id="nD"><option value="1">Fácil</option><option value="2" selected>Normal</option><option value="3">Difícil</option></select></label>
 <label for="nM">Máximo de cartas por ronda<select id="nM"><option value="10" selected>10 (26 rondas)</option><option value="7">7 (20 rondas)</option><option value="5">5 (16 rondas)</option><option value="3">3 (12 rondas)</option></select></label>
 <p>Con 5 jugadores en total el mazo alcanza para 8 cartas cada uno, y con 6, para 6.</p>
 <p>Se pierde el partido que está en juego.</p>
@@ -216,15 +218,24 @@ function quick(hand,t,tr,need,last){
   return n.length?n[n.length-1]:last?w[w.length-1]:w[0];
 }
 const G0=(g,me)=>g.dealer!==me&&g.hands[g.dealer].includes(g.up);
+/* Niveles. memoria: qué cartas jugadas recuerda (además de la última mano); huecos: si recuerda quién no tiene un palo;
+   pide/juega: cuántos repartos imagina; daño: cuánto le importa hacer errar a otros; duda y torpe: qué tan seguido se equivoca */
+const NIVEL={
+  1:{memoria:()=>false,huecos:false,pide:5,juega:6,danio:0,barrer:.3,nelson:0,duda:.3,torpe:.12},
+  2:{memoria:(c,tr)=>suit(c)===tr||str(c)===9,huecos:true,pide:8,juega:10,danio:.5,barrer:.8,nelson:.4,duda:.2,torpe:.04},
+  3:{memoria:()=>true,huecos:true,pide:80,juega:150,danio:1,barrer:.8,nelson:.4,duda:0,torpe:0}
+};
+const nivel=g=>NIVEL[g.nivel]||NIVEL[2];
 function guess(g,me){
-  const seen=new Set([...g.hands[me],...g.gone,...g.trick.map(x=>x.c),g.up]);
+  const N=nivel(g),tr=suit(g.up),gone=g.gone.filter((c,i)=>i>=g.gone.length-g.n||N.memoria(c,tr));
+  const seen=new Set([...g.hands[me],...gone,...g.trick.map(x=>x.c),g.up]);
   const pool=[];for(let c=0;c<40;c++)if(!seen.has(c))pool.push(c);
   /* si se reparte todo el mazo, el triunfo es una carta conocida de quien reparte */
   const held=G0(g,me)?g.dealer:-1;let hs;
   for(let k=0;k<25;k++){
     shuffle(pool);let i=0;
     hs=g.hands.map((h,p)=>p===me?h.slice():p===held?[g.up,...pool.slice(i,i+=h.length-1)]:pool.slice(i,i+=h.length));
-    if(hs.every((h,p)=>p===me||!h.some(c=>g.voids[p][suit(c)])))break;
+    if(hs.every((h,p)=>p===me||!N.huecos||!h.some(c=>g.voids[p][suit(c)])))break;
   }
   return hs;
 }
@@ -240,22 +251,23 @@ function rollout(g,hs,first,want){
 }
 /* Prueba cada apuesta posible contra repartos imaginarios y elige la que más puntos da */
 function aiBid(g,me){
-  const s={...g,turn:(g.dealer+1)%g.n},tot=Array(g.k+1).fill(0),dado=g.bids.filter(b=>b!=null),libre=Math.max(0,g.k-dado.reduce((a,b)=>a+b,0))/(g.n-dado.length);
-  for(let i=0;i<80;i++){
+  const N=nivel(g),s={...g,turn:(g.dealer+1)%g.n},tot=Array(g.k+1).fill(0),dado=g.bids.filter(b=>b!=null),libre=Math.max(0,g.k-dado.reduce((a,b)=>a+b,0))/(g.n-dado.length);
+  for(let i=0;i<N.pide;i++){
     const h=guess(s,me),w=g.bids.map(b=>b==null?Math.floor(libre+Math.random()):b);
     for(let b=0;b<=g.k;b++){w[me]=b;tot[b]+=score(b,rollout(s,h.map(x=>x.slice()),null,w)[me])}
   }
-  return tot.indexOf(Math.max(...tot));
+  const b=tot.indexOf(Math.max(...tot));
+  return Math.random()<N.duda?Math.max(0,Math.min(g.k,b+(Math.random()<.5?-1:1))):b;
 }
 /* Cuida sus puntos y además trata de hacer errar a los otros. Barrer tiene que valer la pena */
-const N_SIM=150,DANIO=1,BARRER=.8,NELSON=.4;
 function aiPlay(g,me){
   const l=legal(g.hands[me],g.trick,suit(g.up));if(l.length===1)return l[0];
+  const N=nivel(g);if(Math.random()<N.torpe)return l[Math.random()*l.length|0];
   const tr=suit(g.up),lado=!g.trick.length&&l.some(c=>suit(c)!==tr);
-  const sc=l.map(c=>N_SIM*((esNelson(g,me,c)?NELSON:0)-(lado&&suit(c)===tr?BARRER:0)));
-  for(let i=0;i<N_SIM;i++){
+  const sc=l.map(c=>N.juega*((esNelson(g,me,c)?N.nelson:0)-(lado&&suit(c)===tr?N.barrer:0)));
+  for(let i=0;i<N.juega;i++){
     const h=guess(g,me);
-    l.forEach((c,j)=>rollout(g,h.map(x=>x.slice()),c,g.bids).forEach((w,p)=>{const v=score(g.bids[p],w);sc[j]+=p===me?v:-DANIO*v/(g.n-1)}));
+    l.forEach((c,j)=>rollout(g,h.map(x=>x.slice()),c,g.bids).forEach((w,p)=>{const v=score(g.bids[p],w);sc[j]+=p===me?v:-N.danio*v/(g.n-1)}));
   }
   return l[sc.indexOf(Math.max(...sc))];
 }
@@ -270,16 +282,16 @@ const pid=store('putrida-id',undefined,sessionStorage)||rnd();store('putrida-id'
 const esc=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const sizes=m=>[...Array(m).keys()].map(i=>i+1).concat(m,m,m,[...Array(m-1).keys()].map(i=>m-1-i),m,m,m,m);
 const maxFor=(n,m)=>Math.min(m,40/n|0);
-function newGame(people,bots,m){
+function newGame(people,bots,m,nivel=2){
   const used=people.map(x=>x.n),who=people.map(x=>x.p),av=people.map(x=>x.f),names=[];
   used.forEach(x=>{let y=x,i=2;while(names.includes(y))y=x+' '+i++;names.push(y)});
   BOTS.filter(b=>!names.some(x=>x.toLowerCase()===b.toLowerCase())).sort((a,b)=>av.includes(BOTS.indexOf(a)+1)-av.includes(BOTS.indexOf(b)+1)).slice(0,bots).forEach(b=>{who.push(null);names.push(b);const c=BOTS.indexOf(b)+1;av.push(av.includes(c)?[0,1,2,3,4,5,6,7,8].find(i=>!av.includes(i)):c)});
   const n=who.length;
-  G={n,m:maxFor(n,m),h:-1,dealer:Math.random()*n|0,pts:Array(n).fill(0),log:[],who,names,av,tick:Date.now()%1e9};deal();
+  G={n,nivel,m:maxFor(n,m),h:-1,dealer:Math.random()*n|0,pts:Array(n).fill(0),log:[],who,names,av,tick:Date.now()%1e9};deal();
 }
 const cara=v=>Number.isInteger(v)&&v>=0&&v<9?v:0;
 const myFace=()=>cara(store('putrida-face',undefined,sessionStorage)??store('putrida-face'));
-const solo=(bots,m)=>newGame([{p:pid,n:'Jugador',f:myFace()}],bots,m);
+const solo=(bots,m,niv)=>newGame([{p:pid,n:'Jugador',f:myFace()}],bots,m,niv);
 function deal(){
   G.h++;G.dealer=(G.dealer+1)%G.n;G.k=sizes(G.m)[G.h];
   const d=shuffle([...Array(40).keys()]);
@@ -404,7 +416,7 @@ function resume(g){
   if(g&&g.hands&&g.phase){
     G=g;G.who=(g.who||[1,...Array(g.n-1).fill(null)]).map(w=>w?pid:null);G.names=g.names||['Jugador',...BOTS].slice(0,g.n);G.av=g.av||G.who.map((_,i)=>i);G.tick=g.tick||1;
     G.pts.fill(0);G.log.forEach(e=>e.forEach((x,p)=>G.pts[p]+=x.s=score(x.b,x.w)));step();
-  }else solo(3,10);
+  }else solo(3,10,+$('nD').value);
 }
 function lobby(){
   document.body.className='lobby';$('info').textContent='Partida '+N.code;
@@ -537,7 +549,7 @@ $('ctr').onclick=e=>{
   else if(b.id==='next'){
     if(G.phase==='sum')deal();
     else if(N){N.play=false;store('putrida-net',{code:N.code,host:true,name:N.name},sessionStorage);share();lobby()}
-    else solo(G.n-1,G.m);
+    else solo(G.n-1,G.m,G.nivel);
   }
 };
 $('hand').onclick=e=>{
@@ -553,7 +565,7 @@ $('bM').onclick=()=>{conSonido=!conSonido;store('putrida-sonido',conSonido);$('b
 $('nel').onclick=()=>$('nel').hidden=true;
 $('bR').onclick=()=>$('dR').showModal();
 $('bN').onclick=()=>$('dN').showModal();
-$('nGo').onclick=()=>{$('dN').close();leave();solo(+$('nR').value,+$('nM').value)};
+$('nGo').onclick=()=>{$('dN').close();leave();solo(+$('nR').value,+$('nM').value,+$('nD').value)};
 $('bA').onclick=()=>{
   $('aIn').hidden=!!N;$('aOn').hidden=!N;$('aE').textContent='';
   if(N)$('aT').textContent=`Estás en la partida ${N.code}.`+(N.host?' Si salís, se corta para todos.':'');
@@ -572,11 +584,12 @@ $('aJoin').onclick=()=>enter($('fC').value.trim().toUpperCase(),false);
 $('fC').onkeydown=e=>{if(e.key==='Enter')$('aJoin').click()};
 $('aX').onclick=()=>{$('dA').close();backSolo()};
 $('lX').onclick=backSolo;
+for(const i of['nD','lD']){$(i).value=[1,2,3].includes(store('putrida-nivel'))?store('putrida-nivel'):2;$(i).onchange=()=>{store('putrida-nivel',+$(i).value);$('nD').value=$('lD').value=$(i).value}}
 $('lV').onchange=$('lC').onchange=lnote;
 $('lCp').onclick=()=>navigator.clipboard.writeText(location.href.split('#')[0]+'#'+N.code).then(()=>$('lCp').textContent='Copiado',()=>$('lCp').textContent='Pasales el código');
 $('lGo').onclick=()=>{
   const l=people().slice(0,6);if(!N.room||!l.length)return;
-  N.play=true;N.gone='';newGame(l,Math.min(6-l.length,+$('lV').value),+$('lC').value);
+  N.play=true;N.gone='';newGame(l,Math.min(6-l.length,+$('lV').value),+$('lC').value,+$('lD').value);
 };
 const boot=d=>{
   const net=store('putrida-net',undefined,sessionStorage);
