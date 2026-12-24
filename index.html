@@ -221,7 +221,7 @@ const G0=(g,me)=>g.dealer!==me&&g.hands[g.dealer].includes(g.up);
 /* Niveles. memoria: qué cartas jugadas recuerda (además de la última mano); huecos: si recuerda quién no tiene un palo;
    pide/juega: cuántos repartos imagina; daño: cuánto le importa hacer errar a otros; duda y torpe: qué tan seguido se equivoca */
 const NIVEL={
-  1:{memoria:()=>false,huecos:false,pide:5,juega:6,danio:0,barrer:.3,nelson:0,duda:.3,torpe:.12},
+  1:{memoria:()=>false,huecos:false,pide:3,juega:3,danio:0,barrer:.3,nelson:0,duda:.45,torpe:.25},
   2:{memoria:(c,tr)=>suit(c)===tr||str(c)===9,huecos:true,pide:8,juega:10,danio:.5,barrer:.8,nelson:.4,duda:.2,torpe:.04},
   3:{memoria:()=>true,huecos:true,pide:80,juega:150,danio:1,barrer:.8,nelson:.4,duda:0,torpe:0}
 };
