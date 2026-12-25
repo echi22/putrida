@@ -14,6 +14,7 @@ body{margin:0;background-color:var(--red);background-image:linear-gradient(90deg
 button,select{font:800 16px/1 "Nunito Sans",system-ui,sans-serif;min-height:44px;border-radius:10px;border:0;cursor:pointer;touch-action:manipulation}
 :focus-visible{outline:3px solid #fff;outline-offset:2px}
 .go{background:var(--sun);color:var(--dark);padding:0 20px;box-shadow:0 3px 0 #b37b00}
+.go:disabled{opacity:.45;cursor:not-allowed}
 .go:active{transform:translateY(2px);box-shadow:0 1px 0 #b37b00}
 [hidden]{display:none!important}.c{display:block}.c svg{display:block;width:100%;height:auto;border-radius:7%/4.6%;box-shadow:0 3px 7px #2b0a0d88}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -426,11 +427,16 @@ function lobby(){
   $('ppl').innerHTML=l.slice(0,6).map(x=>`<li>${face(x.f)}${esc(x.n)}<small>${x.p===pid?'vos':x.host?'creó la partida':''}</small></li>`).join('')+(l.length>6?'<li>Entran 6 como máximo. El resto espera.</li>':'');
   $('lH').hidden=!ok;$('lGo').style.display=ok?'':'none';$('lCp').style.display=N.host?'':'none';
   if(ok){
-    const H=Math.min(6,l.length)||1,lo=H<2?1:0,v=$('lV'),old=v.value===''?(H<4?4-H:0):+v.value;
-    v.innerHTML=Array.from({length:7-H-lo},(_,i)=>`<option>${i+lo}</option>`).join('');v.value=Math.max(lo,Math.min(6-H,old));lnote();
+    const H=Math.min(6,l.length)||1,v=$('lV'),old=v.value===''?(H<4?4-H:0):+v.value;
+    /* solo se rearma si cambió la cantidad, para no cerrar la lista mientras se elige */
+    if(v.options.length!==7-H)v.innerHTML=Array.from({length:7-H},(_,i)=>`<option>${i}</option>`).join('');
+    v.value=Math.min(6-H,old);lnote();
   }
 }
-function lnote(){const n=Math.min(6,people().length||1)+ +$('lV').value,m=maxFor(n,+$('lC').value);$('lN').textContent=`${n} jugadores, hasta ${m} cartas, ${2*m+6} rondas.`}
+function lnote(){
+  const n=Math.min(6,people().length||1)+ +$('lV').value,m=maxFor(n,+$('lC').value);
+  $('lGo').disabled=n<2;$('lN').textContent=n<2?'Sin virtuales, falta que se una alguien más para empezar.':`${n} jugadores, hasta ${m} cartas, ${2*m+6} rondas.`;
+}
 /* ---- Sonido: dos notas cuando te toca. El navegador recién deja sonar después del primer toque ---- */
 let audio=null,sono=null,conSonido=store('putrida-sonido')!==false;
 function despertar(){
@@ -588,7 +594,7 @@ for(const i of['nD','lD']){$(i).value=[1,2,3].includes(store('putrida-nivel'))?s
 $('lV').onchange=$('lC').onchange=lnote;
 $('lCp').onclick=()=>navigator.clipboard.writeText(location.href.split('#')[0]+'#'+N.code).then(()=>$('lCp').textContent='Copiado',()=>$('lCp').textContent='Pasales el código');
 $('lGo').onclick=()=>{
-  const l=people().slice(0,6);if(!N.room||!l.length)return;
+  const l=people().slice(0,6);if(!N.room||l.length+ +$('lV').value<2)return;
   N.play=true;N.gone='';newGame(l,Math.min(6-l.length,+$('lV').value),+$('lC').value,+$('lD').value);
 };
 const boot=d=>{
